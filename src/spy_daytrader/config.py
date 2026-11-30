@@ -78,13 +78,16 @@ class BotConfig(BaseModel):
     limit_collar_atr_fraction: float = Field(default=0.08, ge=0.01, le=0.50)
     stale_entry_cancel_seconds: int = Field(default=55, ge=10, le=300)
 
-    # Strategy Mode & v2 Quant Session-Regime Enhancements
+    # Strategy Mode & v2/v3 Quant Session-Regime Enhancements
     strategy_mode: StrategyMode = Field(default=StrategyMode.ALPHA_MAX)
     ema_slope_lookback: int = Field(default=3, ge=1, le=20)
+    adx_length: int = Field(default=14, ge=2, le=50)
+    min_adx_trend: float = Field(default=18.0, ge=0.0, le=50.0)
     min_atr_pct: float = Field(default=0.00035, ge=0.0, le=0.05)
     max_atr_pct: float = Field(default=0.0150, gt=0.0005, le=0.20)
     daily_max_drawdown_pct: float = Field(default=0.025, gt=0.002, le=0.20)
-    cooldown_bars_after_stop: int = Field(default=2, ge=0, le=20)
+    max_daily_losses: int = Field(default=2, ge=0, le=20)
+    cooldown_bars_after_stop: int = Field(default=4, ge=0, le=20)
 
     # NYSE/NASDAQ Intraday Session Governance (America/New_York)
     rth_open_et: time = Field(default=time(9, 30))

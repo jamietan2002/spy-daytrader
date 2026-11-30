@@ -119,6 +119,7 @@ def run_backtest(
     pending_signal_atr: float = 0.0
     pending_signal_close_et: datetime | None = None
     cooldown_remaining = 0
+    day_losses = 0
 
     slip_factor = slippage_bps / 10_000.0
     timestamps = list(enriched.index)
@@ -141,6 +142,7 @@ def run_backtest(
             day_start_equity = equity
             pending_signal_side = None
             cooldown_remaining = 0
+            day_losses = 0
 
         bar_open = float(row["open"])
         bar_high = float(row["high"])
@@ -171,6 +173,7 @@ def run_backtest(
                     bar_close_et=pending_signal_close_et,
                     config=config,
                     bot_session_realized_pnl_usd=equity - day_start_equity,
+                    bot_session_losses=day_losses,
                 )
 
                 if plan.approved and plan.qty >= 1:
@@ -271,6 +274,8 @@ def run_backtest(
                         exit_reason=exit_reason,
                     )
                 )
+                if pnl < 0:
+                    day_losses += 1
                 if exit_reason == "STOP_LOSS" and config.strategy_mode == StrategyMode.ALPHA_MAX:
                     cooldown_remaining = config.cooldown_bars_after_stop
                 open_pos = None

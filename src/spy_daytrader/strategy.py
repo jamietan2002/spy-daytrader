@@ -42,6 +42,7 @@ class SignalDecision:
     atr_14: float
     atr_pct: float
     is_bull_candle: bool
+    adx_14: float = float("nan")
 
 
 def evaluate_signal(enriched_df: pd.DataFrame, config: BotConfig) -> SignalDecision:
@@ -85,8 +86,10 @@ def evaluate_signal(enriched_df: pd.DataFrame, config: BotConfig) -> SignalDecis
     k_curr = float(curr["stochrsi_k"])
     d_curr = float(curr["stochrsi_d"])
     atr_14 = float(curr["atr_14"])
+    adx_14 = float(curr["adx_14"]) if "adx_14" in curr and pd.notna(curr["adx_14"]) else float("nan")
     atr_pct = float(curr["atr_pct"])
     is_bull = bool(curr["is_bull_candle"]) if "is_bull_candle" in curr else (close_px > open_px)
+    is_bear = bool(curr["is_bear_candle"]) if "is_bear_candle" in curr else (close_px < open_px)
 
     required_vals = (
         close_px,
@@ -129,6 +132,7 @@ def evaluate_signal(enriched_df: pd.DataFrame, config: BotConfig) -> SignalDecis
             atr_14=atr_14,
             atr_pct=atr_pct,
             is_bull_candle=is_bull,
+            adx_14=adx_14,
         )
 
     if atr_14 <= 0.0 or close_px <= 0.0:
@@ -152,6 +156,11 @@ def evaluate_signal(enriched_df: pd.DataFrame, config: BotConfig) -> SignalDecis
             return _build(
                 SignalAction.NONE,
                 f"EXTREME_VOLATILITY_SPIKE (ATR%={atr_pct:.4%} > {config.max_atr_pct:.4%})",
+            )
+        if np.isfinite(adx_14) and adx_14 < config.min_adx_trend:
+            return _build(
+                SignalAction.NONE,
+                f"LOW_TREND_ADX_CHOP (ADX={adx_14:.1f} < {config.min_adx_trend:.1f})",
             )
 
     bullish_stoch_cross = (
@@ -213,6 +222,21 @@ def evaluate_signal(enriched_df: pd.DataFrame, config: BotConfig) -> SignalDecis
             return _build(
                 SignalAction.NONE,
                 f"SHORT_VETO_NON_DECLINING_EMA200 (slope={ema_slope:.4f} >= 0)",
+            )
+        if close_px > vwap:
+            return _build(
+                SignalAction.NONE,
+                f"SHORT_VETO_ABOVE_VWAP (close={close_px:.2f} > vwap={vwap:.2f})",
+            )
+        if ema_50 >= ema_200:
+            return _build(
+                SignalAction.NONE,
+                f"SHORT_VETO_EMA50_ABOVE_EMA200 (EMA50={ema_50:.2f} >= EMA200={ema_200:.2f})",
+            )
+        if not is_bear:
+            return _build(
+                SignalAction.NONE,
+                "SHORT_VETO_NON_BEARISH_CANDLE (close >= open)",
             )
         return _build(
             SignalAction.SELL_SHORT,

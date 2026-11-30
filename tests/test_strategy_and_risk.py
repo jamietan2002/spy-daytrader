@@ -29,6 +29,7 @@ def _make_enriched_window(
     k_curr: float = 22.0,
     d_curr: float = 18.0,
     atr_14: float = 0.80,
+    adx_14: float = 25.0,
     last_bar_open_hm: tuple[int, int] = (10, 30),
     rows: int = 210,
 ) -> pd.DataFrame:
@@ -49,6 +50,7 @@ def _make_enriched_window(
             "stochrsi_k": 50.0,
             "stochrsi_d": 50.0,
             "atr_14": atr_14,
+            "adx_14": adx_14,
             "atr_pct": atr_14 / close,
             "is_bull_candle": close > eff_open,
             "is_bear_candle": close < eff_open,
@@ -118,6 +120,7 @@ def test_symmetric_short_respects_morning_squeeze_gate_and_fires_afternoon() -> 
 
     # 13:15 ET bar open (closes 13:20 ET >= 11:00 ET) -> fires SELL_SHORT in alpha_max, NONE in baseline
     df_pm = _make_enriched_window(
+        open_px=575.5,
         close=575.0,
         ema_200=578.0,
         ema_50=576.0,
@@ -195,3 +198,43 @@ def test_bot_scoped_and_account_circuit_breakers() -> None:
     )
     assert plan.approved is False
     assert "BOT_DAILY_CIRCUIT_BREAKER_HIT" in plan.veto_reason
+
+
+def test_alpha_max_adx_chop_and_symmetric_short_gates() -> None:
+    # Low ADX (< 18) vetoes entries in chop
+    df_chop = _make_enriched_window(adx_14=12.5, last_bar_open_hm=(10, 30))
+    sig_chop = evaluate_signal(df_chop, BotConfig(strategy_mode=StrategyMode.ALPHA_MAX))
+    assert sig_chop.action == SignalAction.NONE
+    assert "LOW_TREND_ADX_CHOP" in sig_chop.reason
+
+    # Short above VWAP is vetoed
+    df_vwap = _make_enriched_window(
+        open_px=575.5,
+        close=575.0,
+        ema_200=578.0,
+        ema_50=576.0,
+        ema_slope=-0.30,
+        vwap=574.0,
+        k_prev=86.0,
+        d_prev=84.0,
+        k_curr=78.0,
+        d_curr=82.0,
+        last_bar_open_hm=(13, 15),
+    )
+    sig_vwap = evaluate_signal(df_vwap, BotConfig(strategy_mode=StrategyMode.ALPHA_MAX))
+    assert sig_vwap.action == SignalAction.NONE
+    assert "SHORT_VETO_ABOVE_VWAP" in sig_vwap.reason
+
+    # Max daily losses circuit breaker vetoes after 2 losses
+    acct = AccountSnapshot(equity=100_000.0, last_equity=100_000.0, buying_power=400_000.0, cash=100_000.0)
+    plan = calculate_bracket_order_plan(
+        account=acct,
+        side="BUY",
+        reference_price=580.0,
+        atr_14=1.20,
+        bar_close_et=datetime(2026, 10, 15, 13, 30, tzinfo=NY_TZ),
+        config=BotConfig(),
+        bot_session_losses=2,
+    )
+    assert plan.approved is False
+    assert "MAX_DAILY_LOSSES_HIT" in plan.veto_reason

@@ -18,6 +18,7 @@ INDICATOR_COLUMNS = (
     "stochrsi_k",
     "stochrsi_d",
     "atr_14",
+    "adx_14",
     "session_vwap",
     "ema_200_slope",
     "atr_pct",
@@ -69,7 +70,7 @@ def compute_indicators(bars_df: pd.DataFrame, config: BotConfig) -> pd.DataFrame
         df["stochrsi_k"] = np.nan
         df["stochrsi_d"] = np.nan
 
-    # 3. 14-period Average True Range (Wilder RMA smoothing)
+    # 3. 14-period Average True Range (Wilder RMA smoothing) & ADX Trend Strength
     atr_series = ta.atr(
         df["high"],
         df["low"],
@@ -77,6 +78,18 @@ def compute_indicators(bars_df: pd.DataFrame, config: BotConfig) -> pd.DataFrame
         length=config.atr_length,
     )
     df["atr_14"] = atr_series if atr_series is not None else np.nan
+
+    adx_df = ta.adx(
+        df["high"],
+        df["low"],
+        df["close"],
+        length=config.adx_length,
+    )
+    if adx_df is not None and not adx_df.empty:
+        adx_cols = [c for c in adx_df.columns if str(c).upper().startswith("ADX_")]
+        df["adx_14"] = adx_df[adx_cols[0]] if adx_cols else np.nan
+    else:
+        df["adx_14"] = np.nan
 
     # 4. Causal Intraday Session VWAP (strictly resets per NY trading date at 09:30 ET)
     typical_price = (df["high"] + df["low"] + df["close"]) / 3.0

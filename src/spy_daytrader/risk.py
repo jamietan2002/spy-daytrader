@@ -79,6 +79,7 @@ def calculate_bracket_order_plan(
     bar_close_et: datetime,
     config: BotConfig,
     bot_session_realized_pnl_usd: float = 0.0,
+    bot_session_losses: int = 0,
 ) -> BracketOrderPlan:
     """
     Compute whole-share position size risking 1% of account equity with:
@@ -123,7 +124,11 @@ def calculate_bracket_order_plan(
     if account.equity <= 0.0 or reference_price <= 0.0 or atr_14 <= 0.0:
         return _veto("NON_POSITIVE_EQUITY_PRICE_OR_ATR")
 
-    # 1. Bot-scoped daily drawdown circuit breaker (from SQLite ledger)
+    # 1. Bot-scoped daily drawdown & max-loss circuit breakers
+    if config.max_daily_losses > 0 and bot_session_losses >= config.max_daily_losses:
+        return _veto(
+            f"MAX_DAILY_LOSSES_HIT ({bot_session_losses} >= {config.max_daily_losses})"
+        )
     bot_dd_pct = bot_session_realized_pnl_usd / account.equity
     if bot_dd_pct <= -config.daily_max_drawdown_pct:
         return _veto(
