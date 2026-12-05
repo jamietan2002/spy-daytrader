@@ -549,6 +549,45 @@ def _render_orders_table(rows: list[OrderJournalRow], empty_message: str) -> Non
     st.markdown(table_html, unsafe_allow_html=True)
 
 
+def _render_strategy_books_table(books: list[Any]) -> None:
+    if not books:
+        return
+    body_parts: list[str] = []
+    for b in books:
+        p_cls = _pnl_class(b.realized_pnl_usd)
+        p_usd = _fmt_signed_usd(b.realized_pnl_usd)
+        wl_txt = f"{b.wins}W / {b.losses}L" if b.trades_closed > 0 else "—"
+        wr_txt = f"{b.win_rate_pct:.1f}%" if b.win_rate_pct is not None else "—"
+        mode_lbl = "Live Paper" if b.execution_mode == "LIVE" else "Shadow Book"
+        body_parts.append(
+            "<tr>"
+            f'<td style="font-weight:500;">{html.escape(b.display_name)}</td>'
+            f'<td class="dt-muted-cell">{mode_lbl}</td>'
+            f'<td class="dt-muted-cell">{wl_txt}</td>'
+            f"<td>{wr_txt}</td>"
+            f'<td class="{p_cls}" style="font-weight:600;">{p_usd}</td>'
+            f"<td>${b.equity_usd:,.2f}</td>"
+            f'<td class="dt-muted-cell">{html.escape(b.open_status)}</td>'
+            "</tr>"
+        )
+    table_html = (
+        '<div class="dt-table-wrap">'
+        '<table class="dt-table">'
+        "<thead><tr>"
+        "<th>Strategy</th>"
+        "<th>Mode</th>"
+        "<th>Wins / Losses</th>"
+        "<th>Win Rate</th>"
+        "<th>Net P&amp;L ($)</th>"
+        "<th>Book Equity ($)</th>"
+        "<th>Status</th>"
+        "</tr></thead>"
+        f"<tbody>{''.join(body_parts)}</tbody>"
+        "</table></div>"
+    )
+    st.markdown(table_html, unsafe_allow_html=True)
+
+
 def _render_daily_pnl_table(rows: list[DailyPnLRow]) -> None:
     body_parts: list[str] = []
     for r in rows:
@@ -682,6 +721,13 @@ def _render_live_dashboard() -> None:
         )
 
     with tab_journal:
+        if getattr(snap, "strategy_books", None):
+            st.markdown(
+                '<div class="dt-section-title" style="margin-top:12px;">Strategy Performance &amp; Independent P&amp;L</div>',
+                unsafe_allow_html=True,
+            )
+            _render_strategy_books_table(snap.strategy_books)
+
         st.markdown(
             '<div class="dt-section-title" style="margin-top:12px;">Daily P&amp;L Summary</div>',
             unsafe_allow_html=True,

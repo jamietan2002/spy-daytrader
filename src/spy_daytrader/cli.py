@@ -230,6 +230,14 @@ def main(argv: list[str] | None = None) -> int:
                             "take_profit_atr_mult": 3.0,
                         }
                     ),
+                    sym_cfg.model_copy(
+                        update={
+                            "strategy_mode": StrategyMode.VWAP_REVERSION,
+                            "atr_profile": ATRProfile.WIDE,
+                            "stop_loss_atr_mult": 2.0,
+                            "take_profit_atr_mult": 1.5,
+                        }
+                    ),
                 ]
                 for v_cfg in variants:
                     all_reports.append(run_backtest(bars, v_cfg, slippage_bps=args.slippage_bps))

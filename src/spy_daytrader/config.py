@@ -23,6 +23,7 @@ class StrategyMode(str, Enum):
 
     ALPHA_MAX = "alpha_max"
     BASELINE = "baseline"
+    VWAP_REVERSION = "vwap_reversion"
 
 
 class ATRProfile(str, Enum):
@@ -83,6 +84,10 @@ class BotConfig(BaseModel):
     ema_slope_lookback: int = Field(default=3, ge=1, le=20)
     adx_length: int = Field(default=14, ge=2, le=50)
     min_adx_trend: float = Field(default=18.0, ge=0.0, le=50.0)
+    rsi2_length: int = Field(default=2, ge=2, le=14)
+    vwap_reversion_sd: float = Field(default=2.0, gt=0.5, le=4.0)
+    vwap_reversion_max_adx: float = Field(default=22.0, gt=5.0, le=50.0)
+    shadow_strategies: tuple[str, ...] = Field(default=("vwap_reversion",))
     min_atr_pct: float = Field(default=0.00035, ge=0.0, le=0.05)
     max_atr_pct: float = Field(default=0.0150, gt=0.0005, le=0.20)
     daily_max_drawdown_pct: float = Field(default=0.025, gt=0.002, le=0.20)
@@ -143,14 +148,16 @@ class BotConfig(BaseModel):
 
     @property
     def allow_short(self) -> bool:
-        return self.strategy_mode == StrategyMode.ALPHA_MAX
+        return self.strategy_mode in (StrategyMode.ALPHA_MAX, StrategyMode.VWAP_REVERSION)
 
     @property
     def use_marketable_limit_entry(self) -> bool:
-        return self.strategy_mode == StrategyMode.ALPHA_MAX
+        return self.strategy_mode in (StrategyMode.ALPHA_MAX, StrategyMode.VWAP_REVERSION)
 
     @property
     def entry_start_et(self) -> time:
+        if self.strategy_mode == StrategyMode.VWAP_REVERSION:
+            return time(10, 0)
         return (
             self.alpha_entry_start_et
             if self.strategy_mode == StrategyMode.ALPHA_MAX
@@ -161,7 +168,7 @@ class BotConfig(BaseModel):
     def entry_cutoff_et(self) -> time:
         return (
             self.alpha_entry_cutoff_et
-            if self.strategy_mode == StrategyMode.ALPHA_MAX
+            if self.strategy_mode in (StrategyMode.ALPHA_MAX, StrategyMode.VWAP_REVERSION)
             else self.baseline_entry_cutoff_et
         )
 

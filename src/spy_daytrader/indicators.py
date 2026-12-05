@@ -19,7 +19,9 @@ INDICATOR_COLUMNS = (
     "stochrsi_d",
     "atr_14",
     "adx_14",
+    "rsi_2",
     "session_vwap",
+    "vwap_sd",
     "ema_200_slope",
     "atr_pct",
     "is_bull_candle",
@@ -91,13 +93,21 @@ def compute_indicators(bars_df: pd.DataFrame, config: BotConfig) -> pd.DataFrame
     else:
         df["adx_14"] = np.nan
 
-    # 4. Causal Intraday Session VWAP (strictly resets per NY trading date at 09:30 ET)
+    # 4. Causal Intraday Session VWAP & Standard Deviation Bands (resets at 09:30 ET daily)
     typical_price = (df["high"] + df["low"] + df["close"]) / 3.0
     clean_vol = df["volume"].clip(lower=0.0).fillna(0.0)
     session_dates = pd.Series(df.index.date, index=df.index)
     cum_pv = (typical_price * clean_vol).groupby(session_dates).cumsum()
+    cum_p2v = ((typical_price**2) * clean_vol).groupby(session_dates).cumsum()
     cum_vol = clean_vol.groupby(session_dates).cumsum()
-    df["session_vwap"] = np.where(cum_vol > 0.0, cum_pv / cum_vol, df["close"])
+    vwap_arr = np.where(cum_vol > 0.0, cum_pv / cum_vol, df["close"])
+    df["session_vwap"] = vwap_arr
+    vwap_var = np.maximum(0.0, np.where(cum_vol > 0.0, cum_p2v / cum_vol - vwap_arr**2, 0.0))
+    df["vwap_sd"] = np.sqrt(vwap_var)
+
+    # 4b. Short-term RSI(2) for intraday mean-reversion confirmation
+    rsi2_series = ta.rsi(df["close"], length=config.rsi2_length)
+    df["rsi_2"] = rsi2_series if rsi2_series is not None else np.nan
 
     # 5. Regime, Volatility & Candle Confirmation Diagnostics
     df["ema_200_slope"] = df["ema_200"] - df["ema_200"].shift(config.ema_slope_lookback)

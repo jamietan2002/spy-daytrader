@@ -43,6 +43,9 @@ class SignalDecision:
     atr_pct: float
     is_bull_candle: bool
     adx_14: float = float("nan")
+    vwap_sd: float = float("nan")
+    rsi_2: float = float("nan")
+    custom_tp_price: float | None = None
 
 
 def evaluate_signal(enriched_df: pd.DataFrame, config: BotConfig) -> SignalDecision:
@@ -87,6 +90,8 @@ def evaluate_signal(enriched_df: pd.DataFrame, config: BotConfig) -> SignalDecis
     d_curr = float(curr["stochrsi_d"])
     atr_14 = float(curr["atr_14"])
     adx_14 = float(curr["adx_14"]) if "adx_14" in curr and pd.notna(curr["adx_14"]) else float("nan")
+    vwap_sd = float(curr["vwap_sd"]) if "vwap_sd" in curr and pd.notna(curr["vwap_sd"]) else float("nan")
+    rsi_2 = float(curr["rsi_2"]) if "rsi_2" in curr and pd.notna(curr["rsi_2"]) else float("nan")
     atr_pct = float(curr["atr_pct"])
     is_bull = bool(curr["is_bull_candle"]) if "is_bull_candle" in curr else (close_px > open_px)
     is_bear = bool(curr["is_bear_candle"]) if "is_bear_candle" in curr else (close_px < open_px)
@@ -112,7 +117,12 @@ def evaluate_signal(enriched_df: pd.DataFrame, config: BotConfig) -> SignalDecis
             bar_close_et=bar_close_ts,
         )
 
-    def _build(action: SignalAction, reason: str) -> SignalDecision:
+    def _build(
+        action: SignalAction,
+        reason: str,
+        *,
+        custom_tp_price: float | None = None,
+    ) -> SignalDecision:
         return SignalDecision(
             action=action,
             reason=reason,
@@ -133,6 +143,9 @@ def evaluate_signal(enriched_df: pd.DataFrame, config: BotConfig) -> SignalDecis
             atr_pct=atr_pct,
             is_bull_candle=is_bull,
             adx_14=adx_14,
+            vwap_sd=vwap_sd,
+            rsi_2=rsi_2,
+            custom_tp_price=custom_tp_price,
         )
 
     if atr_14 <= 0.0 or close_px <= 0.0:
@@ -145,6 +158,31 @@ def evaluate_signal(enriched_df: pd.DataFrame, config: BotConfig) -> SignalDecis
             f"OUTSIDE_ENTRY_WINDOW ({exec_time_et.strftime('%H:%M')} ET not in "
             f"{config.entry_start_et.strftime('%H:%M')}-{config.entry_cutoff_et.strftime('%H:%M')} ET)",
         )
+
+    # 0. High-Win-Rate VWAP Band Mean-Reversion Strategy (Range / Low-ADX Regimes)
+    if config.strategy_mode == StrategyMode.VWAP_REVERSION:
+        if not np.isfinite(vwap_sd) or vwap_sd <= 0.0:
+            return _build(SignalAction.NONE, "VWAP_SD_UNAVAILABLE")
+        if np.isfinite(adx_14) and adx_14 >= config.vwap_reversion_max_adx:
+            return _build(
+                SignalAction.NONE,
+                f"VWAP_MR_VETO_TRENDING_ADX (ADX={adx_14:.1f} >= {config.vwap_reversion_max_adx:.1f})",
+            )
+        lower_band = vwap - config.vwap_reversion_sd * vwap_sd
+        upper_band = vwap + config.vwap_reversion_sd * vwap_sd
+        if close_px < lower_band and is_bull:
+            return _build(
+                SignalAction.BUY,
+                f"VWAP_MR_LONG (close={close_px:.2f} < VWAP-{config.vwap_reversion_sd:.1f}SD={lower_band:.2f}, ADX={adx_14:.1f})",
+                custom_tp_price=round(vwap, 2),
+            )
+        if close_px > upper_band and is_bear:
+            return _build(
+                SignalAction.SELL_SHORT,
+                f"VWAP_MR_SHORT (close={close_px:.2f} > VWAP+{config.vwap_reversion_sd:.1f}SD={upper_band:.2f}, ADX={adx_14:.1f})",
+                custom_tp_price=round(vwap, 2),
+            )
+        return _build(SignalAction.NONE, "VWAP_MR_NO_BAND_TOUCH")
 
     if config.strategy_mode == StrategyMode.ALPHA_MAX:
         if atr_pct < config.min_atr_pct:

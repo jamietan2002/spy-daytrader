@@ -9,7 +9,7 @@ from datetime import datetime, time, timezone
 from typing import Callable
 
 from spy_daytrader.broker import AlpacaPaperBroker, OrderSubmissionReceipt
-from spy_daytrader.config import BotConfig
+from spy_daytrader.config import BotConfig, StrategyMode
 from spy_daytrader.dashboard_data import fetch_dashboard_snapshot
 from spy_daytrader.data_feed import NY_TZ, MarketDataFeed
 from spy_daytrader.indicators import compute_indicators
@@ -166,6 +166,32 @@ class IntradayTradingBot:
         enriched_df = compute_indicators(bars_df, self.config)
         decision = evaluate_signal(enriched_df, self.config)
 
+        # 3b. Step configured shadow strategies in their independent SQLite paper books
+        if not enriched_df.empty and self.config.shadow_strategies:
+            last_bar = enriched_df.iloc[-1]
+            is_eod = now_et.time() >= self.config.eod_flatten_et
+            for shd_id in self.config.shadow_strategies:
+                if shd_id == self.config.strategy_mode.value:
+                    continue
+                try:
+                    shd_mode = StrategyMode(shd_id)
+                except ValueError:
+                    continue
+                shd_cfg = self.config.model_copy(update={"strategy_mode": shd_mode})
+                shd_dec = evaluate_signal(enriched_df, shd_cfg)
+                self.ledger.step_shadow_strategy(
+                    strategy_id=shd_id,
+                    symbol=self.config.symbol,
+                    signal_action=shd_dec.action.value,
+                    bar_high=float(last_bar["high"]),
+                    bar_low=float(last_bar["low"]),
+                    bar_close=float(last_bar["close"]),
+                    atr_14=shd_dec.atr_14 if shd_dec.atr_14 == shd_dec.atr_14 else 0.0,
+                    custom_tp_price=shd_dec.custom_tp_price,
+                    session_date=session_date,
+                    is_eod_flatten=is_eod,
+                )
+
         has_exposure, exposure_desc = self.broker.has_open_exposure(self.config.symbol)
 
         self.logger.info(
@@ -250,6 +276,7 @@ class IntradayTradingBot:
             bar_close_et=decision.bar_close_et,
             config=self.config,
             bot_session_realized_pnl_usd=bot_session_pnl,
+            take_profit_override=decision.custom_tp_price,
         )
 
         if not plan.approved:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 import json
 from typing import Any
@@ -95,6 +95,22 @@ class SkippedCheckRow:
 
 
 @dataclass(frozen=True)
+class StrategyBookView:
+    """Per-strategy performance summary for the multi-strategy P&L table."""
+
+    strategy_id: str
+    display_name: str
+    execution_mode: str
+    trades_closed: int
+    wins: int
+    losses: int
+    win_rate_pct: float | None
+    realized_pnl_usd: float
+    equity_usd: float
+    open_status: str
+
+
+@dataclass(frozen=True)
 class DashboardSnapshot:
     """Complete view-model rendered by the 2-Tab Minimalist Dark UI."""
 
@@ -116,6 +132,42 @@ class DashboardSnapshot:
     daily_pnl_rows: list[DailyPnLRow]
     available_days: list[date]
     next_open_utc: datetime | None = None
+    strategy_books: list[StrategyBookView] = field(default_factory=list)
+
+
+_STRATEGY_DISPLAY_NAMES = {
+    "alpha_max": "Alpha-Max v3 (Trend Pullback)",
+    "vwap_reversion": "VWAP 2.0 SD Band Reversion",
+    "baseline": "Baseline (Long-Only EMA/StochRSI)",
+}
+
+
+def _load_strategy_book_views(state_ledger: SQLiteStateLedger) -> list[StrategyBookView]:
+    books = state_ledger.get_strategy_books()
+    out: list[StrategyBookView] = []
+    for b in books:
+        total = b.wins + b.losses
+        wr = round(b.wins / total * 100.0, 1) if total > 0 else None
+        if b.open_side and b.open_qty > 0 and b.open_entry_price is not None:
+            dir_txt = "Long" if b.open_side == "BUY" else "Short"
+            status_txt = f"{dir_txt} {b.open_qty} sh @ ${b.open_entry_price:,.2f}"
+        else:
+            status_txt = "Flat (Cash)"
+        out.append(
+            StrategyBookView(
+                strategy_id=b.strategy_id,
+                display_name=_STRATEGY_DISPLAY_NAMES.get(b.strategy_id, b.strategy_id),
+                execution_mode=b.execution_mode,
+                trades_closed=total,
+                wins=b.wins,
+                losses=b.losses,
+                win_rate_pct=wr,
+                realized_pnl_usd=round(b.realized_pnl_usd, 2),
+                equity_usd=round(b.equity_usd, 2),
+                open_status=status_txt,
+            )
+        )
+    return out
 
 
 def format_sgt(dt: datetime | None) -> str:
@@ -415,6 +467,18 @@ def fetch_dashboard_snapshot(
     all_day_keys = set(orders_by_day.keys()) | {r.session_date for r in daily_pnl_rows} | {today_ny}
     available_days = sorted(all_day_keys, reverse=True)
 
+    state_ledger.sync_live_strategy_book(
+        config.strategy_mode.value,
+        equity_usd=round(equity, 2),
+        realized_pnl_usd=round(net_30d, 2),
+        wins=wins_cnt,
+        losses=max(0, closed_cnt - wins_cnt),
+    )
+    for shd_id in config.shadow_strategies:
+        if shd_id != config.strategy_mode.value:
+            state_ledger.ensure_strategy_book(shd_id, execution_mode="SHADOW")
+    strategy_books = _load_strategy_book_views(state_ledger)
+
     snap = DashboardSnapshot(
         symbol=config.symbol,
         equity_usd=round(equity, 2),
@@ -434,6 +498,7 @@ def fetch_dashboard_snapshot(
         daily_pnl_rows=daily_pnl_rows,
         available_days=available_days,
         next_open_utc=next_open_utc,
+        strategy_books=strategy_books,
     )
     state_ledger.save_dashboard_cache(
         _serialize_snapshot(snap, next_open_utc=next_open_utc),
@@ -1115,6 +1180,7 @@ def _load_or_build_offline_snapshot(
             daily_pnl_rows=daily_pnl_rows,
             available_days=sorted(all_days, reverse=True),
             next_open_utc=next_open_utc,
+            strategy_books=_load_strategy_book_views(state_ledger),
         )
 
     fallback_row = DailyPnLRow(

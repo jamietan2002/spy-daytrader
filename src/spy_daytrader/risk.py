@@ -64,7 +64,11 @@ def build_client_order_id(
     bar_close_et: datetime,
 ) -> str:
     """Build a deterministic <=48-char bot-prefixed (`spydt-*`) idempotency key per closed 5m bar."""
-    mode_tag = "amx" if mode == StrategyMode.ALPHA_MAX else "bsl"
+    mode_tag = (
+        "amx"
+        if mode == StrategyMode.ALPHA_MAX
+        else ("vwp" if mode == StrategyMode.VWAP_REVERSION else "bsl")
+    )
     side_tag = "lng" if side == "BUY" else "sht"
     ts_tag = bar_close_et.strftime("%Y%m%dT%H%M")
     return f"{BOT_ORDER_PREFIX}{symbol.lower()}-{mode_tag}-{side_tag}-{ts_tag}"[:48]
@@ -80,6 +84,7 @@ def calculate_bracket_order_plan(
     config: BotConfig,
     bot_session_realized_pnl_usd: float = 0.0,
     bot_session_losses: int = 0,
+    take_profit_override: float | None = None,
 ) -> BracketOrderPlan:
     """
     Compute whole-share position size risking 1% of account equity with:
@@ -163,7 +168,10 @@ def calculate_bracket_order_plan(
 
     if side == "BUY":
         stop_px = round(entry_px - raw_stop_dist, 2)
-        tp_px = round(entry_px + raw_tp_dist, 2)
+        if take_profit_override is not None and take_profit_override > entry_px + 0.5 * atr_14:
+            tp_px = round(take_profit_override, 2)
+        else:
+            tp_px = round(entry_px + raw_tp_dist, 2)
         min_tp_anchor = limit_px if limit_px is not None else entry_px
         if stop_px > round(entry_px - 0.02, 2):
             stop_px = round(entry_px - 0.02, 2)
@@ -173,7 +181,10 @@ def calculate_bracket_order_plan(
         per_share_reward = round(tp_px - entry_px, 4)
     else:
         stop_px = round(entry_px + raw_stop_dist, 2)
-        tp_px = round(entry_px - raw_tp_dist, 2)
+        if take_profit_override is not None and take_profit_override < entry_px - 0.5 * atr_14:
+            tp_px = round(take_profit_override, 2)
+        else:
+            tp_px = round(entry_px - raw_tp_dist, 2)
         max_tp_anchor = limit_px if limit_px is not None else entry_px
         if stop_px < round(entry_px + 0.02, 2):
             stop_px = round(entry_px + 0.02, 2)

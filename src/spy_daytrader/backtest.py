@@ -117,6 +117,7 @@ def run_backtest(
     pending_signal_side: Literal["BUY", "SELL"] | None = None
     pending_signal_ref_px: float = 0.0
     pending_signal_atr: float = 0.0
+    pending_signal_tp: float | None = None
     pending_signal_close_et: datetime | None = None
     cooldown_remaining = 0
     day_losses = 0
@@ -174,6 +175,7 @@ def run_backtest(
                     config=config,
                     bot_session_realized_pnl_usd=equity - day_start_equity,
                     bot_session_losses=day_losses,
+                    take_profit_override=pending_signal_tp,
                 )
 
                 if plan.approved and plan.qty >= 1:
@@ -298,11 +300,13 @@ def run_backtest(
                 pending_signal_side = "BUY"
                 pending_signal_ref_px = decision.close
                 pending_signal_atr = decision.atr_14
+                pending_signal_tp = decision.custom_tp_price
                 pending_signal_close_et = ts_close
             elif decision.action == SignalAction.SELL_SHORT:
                 pending_signal_side = "SELL"
                 pending_signal_ref_px = decision.close
                 pending_signal_atr = decision.atr_14
+                pending_signal_tp = decision.custom_tp_price
                 pending_signal_close_et = ts_close
 
     if current_session_date is not None and day_start_equity > 0:

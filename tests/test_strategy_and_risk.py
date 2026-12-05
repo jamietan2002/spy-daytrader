@@ -238,3 +238,62 @@ def test_alpha_max_adx_chop_and_symmetric_short_gates() -> None:
     )
     assert plan.approved is False
     assert "MAX_DAILY_LOSSES_HIT" in plan.veto_reason
+
+
+def test_vwap_reversion_signal_and_shadow_book_pnl() -> None:
+    from datetime import date
+    from spy_daytrader.state_store import SQLiteStateLedger
+
+    # Low ADX (< 22) + close below VWAP - 2 SD + bullish candle -> BUY targeting VWAP
+    df = _make_enriched_window(
+        open_px=575.5,
+        close=576.0,
+        vwap=580.0,
+        adx_14=16.0,
+        last_bar_open_hm=(11, 15),
+    )
+    df["vwap_sd"] = 1.5  # lower band = 580 - 3.0 = 577.0 > 576.0
+    sig = evaluate_signal(df, BotConfig(strategy_mode=StrategyMode.VWAP_REVERSION))
+    assert sig.action == SignalAction.BUY
+    assert sig.custom_tp_price == 580.0
+
+    # Trending ADX (>= 22) vetoes VWAP mean reversion
+    df_trend = df.copy()
+    df_trend["adx_14"] = 28.0
+    sig_veto = evaluate_signal(df_trend, BotConfig(strategy_mode=StrategyMode.VWAP_REVERSION))
+    assert sig_veto.action == SignalAction.NONE
+    assert "VWAP_MR_VETO_TRENDING_ADX" in sig_veto.reason
+
+    # Shadow strategy book tracks independent P&L cleanly
+    ledger = SQLiteStateLedger(":memory:")
+    pnl_entry = ledger.step_shadow_strategy(
+        strategy_id="vwap_reversion",
+        symbol="SPY",
+        signal_action="BUY",
+        bar_high=576.2,
+        bar_low=575.4,
+        bar_close=576.0,
+        atr_14=1.0,
+        custom_tp_price=580.0,
+        session_date=date(2026, 12, 1),
+        is_eod_flatten=False,
+    )
+    assert pnl_entry is None
+    pnl_exit = ledger.step_shadow_strategy(
+        strategy_id="vwap_reversion",
+        symbol="SPY",
+        signal_action="NONE",
+        bar_high=580.5,
+        bar_low=576.5,
+        bar_close=580.2,
+        atr_14=1.0,
+        custom_tp_price=None,
+        session_date=date(2026, 12, 1),
+        is_eod_flatten=False,
+    )
+    assert pnl_exit is not None and pnl_exit > 0.0
+    books = ledger.get_strategy_books()
+    assert len(books) == 1
+    assert books[0].strategy_id == "vwap_reversion"
+    assert books[0].wins == 1 and books[0].losses == 0
+    assert books[0].realized_pnl_usd == pnl_exit
